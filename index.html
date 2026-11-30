@@ -687,25 +687,31 @@ const DAY_NAMES = ["LUN","MAR","MER","GIO","VEN","SAB","DOM"];
 // ─── STORAGE: SUPABASE ───────────────────────────────────
 const SB_URL    = 'https://tdflwenlylhctxssatax.supabase.co';
 const SB_KEY    = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRkZmx3ZW5seWxoY3R4c3NhdGF4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYzMzgyNzYsImV4cCI6MjA5MTkxNDI3Nn0.l35qEL7LOvyYuI1McQlVqj4vbyTqmlevcmqWbTGYi2Q';
-const SB_HEADS  = { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=representation' };
+// Le richieste usano il token dell'utente collegato (non la chiave pubblica): presenze, trasferte e incontri
+// sono leggibili e modificabili solo dagli admin PDE (policy RLS sulle tabelle).
+async function SB_HEADS() {
+  const { data: { session } } = await sbAuth.auth.getSession();
+  if (!session) throw new Error('Sessione scaduta: accedi di nuovo');
+  return { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + session.access_token, 'Content-Type': 'application/json', 'Prefer': 'return=representation' };
+}
 
 async function sbGet(table, params='') {
-  const r = await fetch(SB_URL + '/rest/v1/' + table + '?' + params, { headers: SB_HEADS });
+  const r = await fetch(SB_URL + '/rest/v1/' + table + '?' + params, { headers: await SB_HEADS() });
   if (!r.ok) throw new Error('GET ' + r.status);
   return r.json();
 }
 async function sbPost(table, body) {
-  const r = await fetch(SB_URL + '/rest/v1/' + table, { method:'POST', headers: SB_HEADS, body: JSON.stringify(body) });
+  const r = await fetch(SB_URL + '/rest/v1/' + table, { method:'POST', headers: await SB_HEADS(), body: JSON.stringify(body) });
   if (!r.ok) throw new Error('POST ' + r.status);
   return r.json();
 }
 async function sbPatch(table, id, body) {
-  const r = await fetch(SB_URL + '/rest/v1/' + table + '?id=eq.' + id, { method:'PATCH', headers: {...SB_HEADS, 'Prefer':'return=representation'}, body: JSON.stringify(body) });
+  const r = await fetch(SB_URL + '/rest/v1/' + table + '?id=eq.' + id, { method:'PATCH', headers: {...(await SB_HEADS()), 'Prefer':'return=representation'}, body: JSON.stringify(body) });
   if (!r.ok) throw new Error('PATCH ' + r.status);
   return r.json();
 }
 async function sbDelete(table, id) {
-  const r = await fetch(SB_URL + '/rest/v1/' + table + '?id=eq.' + id, { method:'DELETE', headers: SB_HEADS });
+  const r = await fetch(SB_URL + '/rest/v1/' + table + '?id=eq.' + id, { method:'DELETE', headers: await SB_HEADS() });
   if (!r.ok) throw new Error('DELETE ' + r.status);
 }
 
@@ -1344,9 +1350,20 @@ async function doLogin() {
     btn.disabled = false; btn.textContent = 'Accedi';
     return;
   }
+  const { data: { session } } = await sbAuth.auth.getSession();
+  if (!utenteAmmesso(session)) { mostraNonAutorizzato(); return; }
   document.getElementById('loginScreen').style.display = 'none';
   renderTabs();
   loadPresenze().then(()=>render());
+}
+
+// Planning è solo per admin e responsabili (ruolo admin nel PDE Hub): agenti e altri ruoli non entrano
+function utenteAmmesso(session) {
+  const u = session && session.user;
+  return !!u && (u.app_metadata?.role || u.user_metadata?.role) === 'admin';
+}
+function mostraNonAutorizzato() {
+  document.body.innerHTML = '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px;font-family:DM Sans,sans-serif;"><div><div style="font-size:48px">🔒</div><h2>Accesso non autorizzato</h2><p style="margin:8px 0 20px;color:#8c93b8">PDE Planning è riservato ad amministratori e responsabili.</p><a href="https://albertospde.github.io/pde-hub/" style="color:#29a9e1">← Torna a PDE Hub</a></div></div>';
 }
 
 async function doLogout() {
@@ -1373,6 +1390,7 @@ async function doChangePassword() {
 // ─── INIT ────────────────────────────────────────────────
 (async function init() {
   const { data: { session } } = await sbAuth.auth.getSession();
+  if (session && !utenteAmmesso(session)) { mostraNonAutorizzato(); return; }
   if (session) {
     document.getElementById('loginScreen').style.display = 'none';
     renderTabs();
